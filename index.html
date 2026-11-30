@@ -49,6 +49,7 @@
   .wrap { max-height: 560px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
   .hidden { display: none !important; }
   .note { font-size: 13px; color: var(--muted); }
+  select { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: #fff; }
   details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   details .row { margin-top: 10px; font-size: 13px; }
   details input[type=number], details input[type=text] { width: 80px; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; }
@@ -76,24 +77,25 @@
         <button class="tab" data-tab="tags">태그 넘버 <span id="cntTags"></span></button>
       </div>
       <div class="row">
+        <select id="sheetFilter" title="도면 선택"></select>
         <button id="addRow">+ 행 추가</button>
         <button class="primary" id="export">엑셀로 내보내기</button>
       </div>
     </div>
-    <p class="legend"><mark>노란 행</mark>은 버블 안에 기능 문자만 있고 번호가 없는 항목입니다. 글자를 클릭하면 바로 고칠 수 있습니다.</p>
+    <p class="legend"><mark>노란 행</mark>은 확인이 필요한 항목입니다 (버블에 번호가 없거나, 도면 테두리 밖에 있는 글자). 글자를 클릭하면 바로 고칠 수 있습니다.</p>
     <div class="wrap" id="panel-lines">
       <table>
-        <thead><tr><th class="num">#</th><th>라인 넘버</th><th>Size</th><th>Service</th><th>No.</th><th>Spec</th><th>레이어</th><th></th></tr></thead>
+        <thead><tr><th class="num">#</th><th>도면</th><th>라인 넘버</th><th>Size</th><th>Service</th><th>No.</th><th>Spec</th><th>기타</th><th></th></tr></thead>
         <tbody id="tbLines"></tbody>
       </table>
     </div>
     <div class="wrap hidden" id="panel-tags">
       <table>
-        <thead><tr><th class="num">#</th><th>태그 넘버</th><th>기능 문자</th><th>번호</th><th>레이어</th><th></th></tr></thead>
+        <thead><tr><th class="num">#</th><th>도면</th><th>태그 넘버</th><th>기능 문자</th><th>번호</th><th></th></tr></thead>
         <tbody id="tbTags"></tbody>
       </table>
     </div>
-    <p class="note" style="margin-top:10px">엑셀에는 같은 값이 여러 번 나와도 한 줄로 정리되고, 마지막 열에 도면 내 개수가 들어갑니다.</p>
+    <p class="note" style="margin-top:10px">엑셀에는 같은 값이 여러 번 나와도 한 줄로 정리되고, 어느 도면에 나왔는지와 개수가 함께 들어갑니다. 위에서 도면을 고르면 그 도면만 내보냅니다.</p>
   </section>
 </main>
 
@@ -105,7 +107,7 @@ import * as X from './pid-extract.js';
 const WASM_DIR = 'https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.9.6/wasm';
 const $ = (id) => document.getElementById(id);
 
-let state = { lines: [], tags: [], fileName: 'pid' };
+let state = { lines: [], tags: [], sheets: [], filter: '', fileName: 'pid' };
 let libPromise = null;
 const getLib = () => (libPromise ||= LibreDwg.create(WASM_DIR));
 
@@ -141,12 +143,21 @@ async function run(file) {
     if (!dwg) throw new Error('도면을 열 수 없습니다. AutoCAD에서 다른 버전(예: 2013 DWG)으로 저장해 다시 시도해 보세요.');
     const db = lib.convert(dwg);
     setProgress(0.8, '라인 넘버 · 태그 찾는 중…'); await nextFrame();
-    const { texts, lines, tags } = X.extractAll(db);
-
-    const byNo = (a, b) => X.naturalKey(a.sortKey).localeCompare(X.naturalKey(b.sortKey));
-    state.lines = lines.map((l) => ({ text: l.text, layer: l.layer, review: false, sortKey: `${l.parts[2]} ${l.text}` })).sort(byNo);
-    state.tags = tags.map((t) => ({ text: t.text, layer: t.layer, review: t.review, sortKey: t.text })).sort(byNo);
-    setProgress(1, `완료 — 도면 글자 ${texts.length}개 중 라인 넘버 ${state.lines.length}개, 태그 ${state.tags.length}개를 찾았습니다.`);
+    const { texts, sheets, lines, tags } = X.extractAll(db);
+    // 한 장짜리라 도면 번호를 못 찾았으면 파일 이름으로
+    const fix = (n) => (n === '도면' ? state.fileName : n);
+    state.lines = lines.map((l) => ({ text: l.text, sheet: fix(l.sheet), review: !!l.review }));
+    state.tags = tags.map((t) => ({ text: t.text, sheet: fix(t.sheet), review: t.review }));
+    sortRows(state.lines); sortRows(state.tags);
+    const used = new Set([...state.lines, ...state.tags].map((r) => r.sheet));
+    state.sheets = [...new Set(sheets.map(fix)), '도면 밖'].filter((n) => used.has(n));
+    for (const n of used) if (!state.sheets.includes(n)) state.sheets.push(n);
+    state.filter = '';
+    const nSheets = state.sheets.filter((n) => n !== '도면 밖').length;
+    $('sheetFilter').innerHTML = `<option value="">전체 도면 (${nSheets}장)</option>` +
+      state.sheets.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    $('sheetFilter').classList.toggle('hidden', state.sheets.length < 2);
+    setProgress(1, `완료 — 도면 ${nSheets}장에서 라인 넘버 ${state.lines.length}개, 태그 ${state.tags.length}개를 찾았습니다.`);
     render();
     $('results').classList.remove('hidden');
   } catch (err) {
@@ -160,35 +171,41 @@ async function run(file) {
 }
 
 // ------------------------------------------------------------ 결과 표
-const splitLine = (s) => s.trim().toUpperCase().split('-').filter((x) => x !== '');
 const splitTag = (s) => {
   const t = s.trim().toUpperCase().replace(/[\s-]/g, '');
   const m = t.match(/^([A-Z]+)(\d.*)$/);
   return m ? [m[1], m[2]] : [t, ''];
 };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const sheetKey = (n) => (n === '도면 밖' ? '￿' : X.naturalKey(n || ''));
+function sortRows(rows) {
+  rows.sort((a, b) => sheetKey(a.sheet).localeCompare(sheetKey(b.sheet)) || X.naturalKey(a.text).localeCompare(X.naturalKey(b.text)));
+}
+const visible = (kind) => state[kind].map((r, i) => [r, i]).filter(([r]) => !state.filter || r.sheet === state.filter);
 
 function render() {
-  $('cntLines').textContent = `(${state.lines.length})`;
-  $('cntTags').textContent = `(${state.tags.length})`;
-  $('tbLines').innerHTML = state.lines.map((r, i) => {
-    const p = splitLine(r.text);
-    return `<tr class="${r.review ? 'review' : ''}"><td class="num">${i + 1}</td>
+  const L = visible('lines'), T = visible('tags');
+  $('cntLines').textContent = `(${L.length})`;
+  $('cntTags').textContent = `(${T.length})`;
+  $('tbLines').innerHTML = L.map(([r, i], n) => {
+    const f = X.lineFields(r.text);
+    return `<tr class="${r.review ? 'review' : ''}"><td class="num">${n + 1}</td>
+      <td class="part">${esc(r.sheet)}</td>
       <td><input data-kind="lines" data-i="${i}" value="${esc(r.text)}"></td>
-      ${[0, 1, 2, 3].map((j) => `<td class="part">${esc(p[j] || '')}</td>`).join('')}
-      <td class="part">${esc(r.layer)}</td>
+      ${[f.size, f.service, f.number, f.spec, f.extra].map((v) => `<td class="part">${esc(v)}</td>`).join('')}
       <td><button class="x" data-del="lines" data-i="${i}" title="삭제">✕</button></td></tr>`;
   }).join('');
-  $('tbTags').innerHTML = state.tags.map((r, i) => {
+  $('tbTags').innerHTML = T.map(([r, i], n) => {
     const [a, b] = splitTag(r.text);
-    return `<tr class="${r.review ? 'review' : ''}"><td class="num">${i + 1}</td>
+    return `<tr class="${r.review ? 'review' : ''}"><td class="num">${n + 1}</td>
+      <td class="part">${esc(r.sheet)}</td>
       <td><input data-kind="tags" data-i="${i}" value="${esc(r.text)}"></td>
       <td class="part">${esc(a)}</td><td class="part">${esc(b)}</td>
-      <td class="part">${esc(r.layer)}</td>
       <td><button class="x" data-del="tags" data-i="${i}" title="삭제">✕</button></td></tr>`;
   }).join('');
 }
 
+$('sheetFilter').onchange = (e) => { state.filter = e.target.value; render(); };
 document.addEventListener('change', (e) => {
   const el = e.target;
   if (!el.dataset || !el.dataset.kind) return;
@@ -210,44 +227,44 @@ document.querySelectorAll('.tab').forEach((t) => t.onclick = () => {
   $('panel-tags').classList.toggle('hidden', activeTab !== 'tags');
 });
 $('addRow').onclick = () => {
-  state[activeTab].push({ text: '', review: false, layer: '' });
+  state[activeTab].push({ text: '', review: false, sheet: state.filter || (state.sheets.length === 1 ? state.sheets[0] : '') });
   render();
   const inputs = document.querySelectorAll(`#panel-${activeTab} input`);
   inputs[inputs.length - 1].focus();
 };
 
 // ------------------------------------------------------------ 엑셀
+// 같은 값은 한 줄로: [값, 나온 도면들, 개수]
 function countUnique(rows) {
   const m = new Map();
   for (const r of rows) {
     if (!r.text) continue;
-    m.set(r.text, (m.get(r.text) || 0) + 1);
+    const e = m.get(r.text) || { n: 0, sheets: new Set() };
+    e.n++; if (r.sheet) e.sheets.add(r.sheet);
+    m.set(r.text, e);
   }
-  return [...m.entries()].sort((a, b) => X.naturalKey(a[0]).localeCompare(X.naturalKey(b[0])));
+  return [...m.entries()]
+    .map(([t, e]) => [t, [...e.sheets].sort((a, b) => sheetKey(a).localeCompare(sheetKey(b))).join(', '), e.n])
+    .sort((a, b) => X.naturalKey(a[0]).localeCompare(X.naturalKey(b[0])));
 }
 
 $('export').onclick = () => {
-  const lineRows = countUnique(state.lines).map(([t, n]) => {
-    const p = splitLine(t);
-    return [t, p[0] || '', p[1] || '', p[2] || '', p[3] || '', ...p.slice(4), n];
+  const pick = (kind) => visible(kind).map(([r]) => r);
+  const lineData = countUnique(pick('lines')).map(([t, sh, n]) => {
+    const f = X.lineFields(t);
+    return [t, f.size, f.service, f.number, f.spec, f.extra, sh, n];
   });
-  const maxExtra = Math.max(0, ...lineRows.map((r) => r.length - 6));
-  const lineHead = ['Line No.', 'Size', 'Service', 'No.', 'Spec', ...Array.from({ length: maxExtra }, (_, i) => `Part${5 + i}`), '개수'];
-  const lineData = lineRows.map((r) => {
-    const n = r.pop();
-    while (r.length < lineHead.length - 1) r.push('');
-    return [...r, n];
-  });
-  const tagData = countUnique(state.tags).map(([t, n]) => [t, ...splitTag(t), n]);
+  const tagData = countUnique(pick('tags')).map(([t, sh, n]) => [t, ...splitTag(t), sh, n]);
 
   const wb = XLSX.utils.book_new();
-  const ws1 = XLSX.utils.aoa_to_sheet([lineHead, ...lineData]);
-  ws1['!cols'] = [{ wch: 22 }, { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 8 }, ...Array(maxExtra).fill({ wch: 8 }), { wch: 6 }];
-  const ws2 = XLSX.utils.aoa_to_sheet([['Tag No.', '기능 문자', '번호', '개수'], ...tagData]);
-  ws2['!cols'] = [{ wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 6 }];
+  const ws1 = XLSX.utils.aoa_to_sheet([['Line No.', 'Size', 'Service', 'No.', 'Spec', '기타', '도면', '개수'], ...lineData]);
+  ws1['!cols'] = [{ wch: 26 }, { wch: 8 }, { wch: 9 }, { wch: 8 }, { wch: 8 }, { wch: 9 }, { wch: 30 }, { wch: 6 }];
+  const ws2 = XLSX.utils.aoa_to_sheet([['Tag No.', '기능 문자', '번호', '도면', '개수'], ...tagData]);
+  ws2['!cols'] = [{ wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 30 }, { wch: 6 }];
   XLSX.utils.book_append_sheet(wb, ws1, 'Line Numbers');
   XLSX.utils.book_append_sheet(wb, ws2, 'Tags');
-  XLSX.writeFile(wb, `${state.fileName}_추출결과.xlsx`);
+  const suffix = state.filter ? `_${state.filter.replace(/[\\/:*?"<>|]/g, '_')}` : '';
+  XLSX.writeFile(wb, `${state.fileName}${suffix}_추출결과.xlsx`);
 };
 </script>
 </body>
