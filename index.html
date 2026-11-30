@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P&amp;ID 라인넘버 · 태그 추출기</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1d2330; --muted: #6b7385; --line: #e3e6ec;
+    --accent: #1f6feb; --accent-ink: #fff; --warn-bg: #fff6db; --warn: #a96b00; --ok: #1a7f37;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+  #drop { border: 2px dashed #c5cbd6; border-radius: 12px; padding: 36px 20px; text-align: center; cursor: pointer; transition: .15s; }
+  #drop.over { border-color: var(--accent); background: #eef4ff; }
+  #drop strong { display: block; font-size: 16px; margin-bottom: 4px; }
+  #drop span { color: var(--muted); font-size: 13px; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; border: 1px solid var(--line); background: #fff; color: var(--ink); padding: 8px 14px; border-radius: 8px; cursor: pointer; }
+  button:hover { background: #f0f2f5; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); }
+  button:disabled { opacity: .5; cursor: default; }
+  .progress { height: 8px; background: #e9ecf1; border-radius: 99px; overflow: hidden; margin-top: 12px; }
+  .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  #status { font-size: 13px; color: var(--muted); margin-top: 8px; min-height: 20px; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+  .tab { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 14px; color: var(--muted); }
+  .tab.active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  .tab:hover { background: none; color: var(--ink); }
+  .legend { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+  .legend mark { background: var(--warn-bg); color: var(--warn); padding: 1px 6px; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; background: #fafbfc; position: sticky; top: 0; }
+  tr.review td { background: var(--warn-bg); }
+  td.img img { display: block; max-height: 46px; max-width: 220px; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+  td input { font: inherit; font-family: ui-monospace, Menlo, Consolas, monospace; width: 100%; min-width: 150px; padding: 4px 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; }
+  td input:hover { border-color: var(--line); }
+  td input:focus { outline: none; border-color: var(--accent); background: #fff; }
+  td.part { font-family: ui-monospace, Menlo, Consolas, monospace; color: #3b4252; }
+  td.num { color: var(--muted); width: 36px; }
+  .x { border: 0; background: none; color: var(--muted); padding: 2px 8px; }
+  .x:hover { color: #c62828; background: none; }
+  .wrap { max-height: 560px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .hidden { display: none !important; }
+  .note { font-size: 13px; color: var(--muted); }
+  details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  details .row { margin-top: 10px; font-size: 13px; }
+  details input[type=number], details input[type=text] { width: 80px; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>P&amp;ID 라인넘버 · 태그 추출기</h1>
+  <p class="sub">도면 DWG(또는 DXF)를 올리면 라인 넘버(예: 200A-EXG-1005-AK2)와 계기 태그(예: LIC1001)를 찾아 엑셀로 내보냅니다.
+    파일은 서버로 전송되지 않고 이 브라우저 안에서만 처리됩니다.</p>
+
+  <section class="card">
+    <input type="file" id="file" accept=".dwg,.dxf" class="hidden">
+    <div id="drop"><strong>DWG 파일을 여기로 끌어다 놓거나 클릭해서 선택</strong><span>도면 안의 글자를 그대로 읽으므로 OCR 없이 정확하게, 몇 초 안에 끝납니다</span></div>
+    <div id="progWrap" class="hidden">
+      <div class="progress"><div id="bar"></div></div>
+      <div id="status"></div>
+    </div>
+  </section>
+
+  <section class="card hidden" id="results">
+    <div class="row" style="justify-content:space-between; margin-bottom:8px">
+      <div class="tabs" style="flex:1">
+        <button class="tab active" data-tab="lines">라인 넘버 <span id="cntLines"></span></button>
+        <button class="tab" data-tab="tags">태그 넘버 <span id="cntTags"></span></button>
+      </div>
+      <div class="row">
+        <button id="addRow">+ 행 추가</button>
+        <button class="primary" id="export">엑셀로 내보내기</button>
+      </div>
+    </div>
+    <p class="legend"><mark>노란 행</mark>은 버블 안에 기능 문자만 있고 번호가 없는 항목입니다. 글자를 클릭하면 바로 고칠 수 있습니다.</p>
+    <div class="wrap" id="panel-lines">
+      <table>
+        <thead><tr><th class="num">#</th><th>라인 넘버</th><th>Size</th><th>Service</th><th>No.</th><th>Spec</th><th>레이어</th><th></th></tr></thead>
+        <tbody id="tbLines"></tbody>
+      </table>
+    </div>
+    <div class="wrap hidden" id="panel-tags">
+      <table>
+        <thead><tr><th class="num">#</th><th>태그 넘버</th><th>기능 문자</th><th>번호</th><th>레이어</th><th></th></tr></thead>
+        <tbody id="tbTags"></tbody>
+      </table>
+    </div>
+    <p class="note" style="margin-top:10px">엑셀에는 같은 값이 여러 번 나와도 한 줄로 정리되고, 마지막 열에 도면 내 개수가 들어갑니다.</p>
+  </section>
+</main>
+
+<script type="module">
+import { Dwg_File_Type, LibreDwg } from 'https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.9.6/dist/libredwg-web.js';
+import * as XLSX from 'https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs';
+import * as X from './pid-extract.js';
+
+const WASM_DIR = 'https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.9.6/wasm';
+const $ = (id) => document.getElementById(id);
+
+let state = { lines: [], tags: [], fileName: 'pid' };
+let libPromise = null;
+const getLib = () => (libPromise ||= LibreDwg.create(WASM_DIR));
+
+// ------------------------------------------------------------ 파일 입력
+const drop = $('drop');
+drop.onclick = () => $('file').click();
+$('file').onchange = (e) => e.target.files[0] && run(e.target.files[0]);
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) run(f); };
+
+function setProgress(frac, text) {
+  $('bar').style.width = `${Math.round(frac * 100)}%`;
+  if (text != null) $('status').textContent = text;
+}
+const nextFrame = () => new Promise((r) => setTimeout(r, 30));
+
+// ------------------------------------------------------------ 메인 처리
+async function run(file) {
+  const isDxf = /\.dxf$/i.test(file.name);
+  if (!/\.(dwg|dxf)$/i.test(file.name)) { $('progWrap').classList.remove('hidden'); setProgress(0, '오류: DWG 또는 DXF 파일을 선택해 주세요.'); return; }
+  state.fileName = file.name.replace(/\.(dwg|dxf)$/i, '');
+  $('progWrap').classList.remove('hidden');
+  $('results').classList.add('hidden');
+  drop.style.pointerEvents = 'none'; drop.style.opacity = .6;
+  let lib, dwg;
+  try {
+    setProgress(0.1, 'DWG 읽기 엔진 준비 중… (처음 한 번은 약 8MB를 내려받습니다)');
+    lib = await getLib();
+    setProgress(0.4, '도면 여는 중…'); await nextFrame();
+    const buf = await file.arrayBuffer();
+    dwg = lib.dwg_read_data(buf, isDxf ? Dwg_File_Type.DXF : Dwg_File_Type.DWG);
+    if (!dwg) throw new Error('도면을 열 수 없습니다. AutoCAD에서 다른 버전(예: 2013 DWG)으로 저장해 다시 시도해 보세요.');
+    const db = lib.convert(dwg);
+    setProgress(0.8, '라인 넘버 · 태그 찾는 중…'); await nextFrame();
+    const { texts, lines, tags } = X.extractAll(db);
+
+    const byNo = (a, b) => X.naturalKey(a.sortKey).localeCompare(X.naturalKey(b.sortKey));
+    state.lines = lines.map((l) => ({ text: l.text, layer: l.layer, review: false, sortKey: `${l.parts[2]} ${l.text}` })).sort(byNo);
+    state.tags = tags.map((t) => ({ text: t.text, layer: t.layer, review: t.review, sortKey: t.text })).sort(byNo);
+    setProgress(1, `완료 — 도면 글자 ${texts.length}개 중 라인 넘버 ${state.lines.length}개, 태그 ${state.tags.length}개를 찾았습니다.`);
+    render();
+    $('results').classList.remove('hidden');
+  } catch (err) {
+    console.error(err);
+    setProgress(0, `오류: ${err.message || err}`);
+  } finally {
+    if (lib && dwg) try { lib.dwg_free(dwg); } catch {}
+    drop.style.pointerEvents = ''; drop.style.opacity = '';
+    $('file').value = '';
+  }
+}
+
+// ------------------------------------------------------------ 결과 표
+const splitLine = (s) => s.trim().toUpperCase().split('-').filter((x) => x !== '');
+const splitTag = (s) => {
+  const t = s.trim().toUpperCase().replace(/[\s-]/g, '');
+  const m = t.match(/^([A-Z]+)(\d.*)$/);
+  return m ? [m[1], m[2]] : [t, ''];
+};
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function render() {
+  $('cntLines').textContent = `(${state.lines.length})`;
+  $('cntTags').textContent = `(${state.tags.length})`;
+  $('tbLines').innerHTML = state.lines.map((r, i) => {
+    const p = splitLine(r.text);
+    return `<tr class="${r.review ? 'review' : ''}"><td class="num">${i + 1}</td>
+      <td><input data-kind="lines" data-i="${i}" value="${esc(r.text)}"></td>
+      ${[0, 1, 2, 3].map((j) => `<td class="part">${esc(p[j] || '')}</td>`).join('')}
+      <td class="part">${esc(r.layer)}</td>
+      <td><button class="x" data-del="lines" data-i="${i}" title="삭제">✕</button></td></tr>`;
+  }).join('');
+  $('tbTags').innerHTML = state.tags.map((r, i) => {
+    const [a, b] = splitTag(r.text);
+    return `<tr class="${r.review ? 'review' : ''}"><td class="num">${i + 1}</td>
+      <td><input data-kind="tags" data-i="${i}" value="${esc(r.text)}"></td>
+      <td class="part">${esc(a)}</td><td class="part">${esc(b)}</td>
+      <td class="part">${esc(r.layer)}</td>
+      <td><button class="x" data-del="tags" data-i="${i}" title="삭제">✕</button></td></tr>`;
+  }).join('');
+}
+
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (!el.dataset || !el.dataset.kind) return;
+  const row = state[el.dataset.kind][+el.dataset.i];
+  row.text = el.value.trim().toUpperCase();
+  row.review = false;
+  render();
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-del]');
+  if (b) { state[b.dataset.del].splice(+b.dataset.i, 1); render(); }
+});
+
+let activeTab = 'lines';
+document.querySelectorAll('.tab').forEach((t) => t.onclick = () => {
+  activeTab = t.dataset.tab;
+  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === t));
+  $('panel-lines').classList.toggle('hidden', activeTab !== 'lines');
+  $('panel-tags').classList.toggle('hidden', activeTab !== 'tags');
+});
+$('addRow').onclick = () => {
+  state[activeTab].push({ text: '', review: false, layer: '' });
+  render();
+  const inputs = document.querySelectorAll(`#panel-${activeTab} input`);
+  inputs[inputs.length - 1].focus();
+};
+
+// ------------------------------------------------------------ 엑셀
+function countUnique(rows) {
+  const m = new Map();
+  for (const r of rows) {
+    if (!r.text) continue;
+    m.set(r.text, (m.get(r.text) || 0) + 1);
+  }
+  return [...m.entries()].sort((a, b) => X.naturalKey(a[0]).localeCompare(X.naturalKey(b[0])));
+}
+
+$('export').onclick = () => {
+  const lineRows = countUnique(state.lines).map(([t, n]) => {
+    const p = splitLine(t);
+    return [t, p[0] || '', p[1] || '', p[2] || '', p[3] || '', ...p.slice(4), n];
+  });
+  const maxExtra = Math.max(0, ...lineRows.map((r) => r.length - 6));
+  const lineHead = ['Line No.', 'Size', 'Service', 'No.', 'Spec', ...Array.from({ length: maxExtra }, (_, i) => `Part${5 + i}`), '개수'];
+  const lineData = lineRows.map((r) => {
+    const n = r.pop();
+    while (r.length < lineHead.length - 1) r.push('');
+    return [...r, n];
+  });
+  const tagData = countUnique(state.tags).map(([t, n]) => [t, ...splitTag(t), n]);
+
+  const wb = XLSX.utils.book_new();
+  const ws1 = XLSX.utils.aoa_to_sheet([lineHead, ...lineData]);
+  ws1['!cols'] = [{ wch: 22 }, { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 8 }, ...Array(maxExtra).fill({ wch: 8 }), { wch: 6 }];
+  const ws2 = XLSX.utils.aoa_to_sheet([['Tag No.', '기능 문자', '번호', '개수'], ...tagData]);
+  ws2['!cols'] = [{ wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 6 }];
+  XLSX.utils.book_append_sheet(wb, ws1, 'Line Numbers');
+  XLSX.utils.book_append_sheet(wb, ws2, 'Tags');
+  XLSX.writeFile(wb, `${state.fileName}_추출결과.xlsx`);
+};
+</script>
+</body>
+</html>

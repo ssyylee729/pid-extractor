@@ -1,0 +1,16 @@
+# 도면 파일은 저장소에 올리지 않음
+*.pdf
+*.PDF
+*.dwg
+*.DWG
+*.dxf
+*.DXF
+
+# 내보낸 엑셀 결과
+*.xlsx
+
+.DS_Store
+node_modules/
+
+# DWG에서 만든 미리보기 (도면 내용 포함)
+DWG_미리보기.html
