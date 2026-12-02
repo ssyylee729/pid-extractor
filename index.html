@@ -95,7 +95,7 @@
         <tbody id="tbTags"></tbody>
       </table>
     </div>
-    <p class="note" style="margin-top:10px">엑셀에는 같은 값이 여러 번 나와도 한 줄로 정리되고, 어느 도면에 나왔는지와 개수가 함께 들어갑니다. 위에서 도면을 고르면 그 도면만 내보냅니다.</p>
+    <p class="note" style="margin-top:10px">엑셀에는 같은 값이 여러 번 나와도 한 줄로 정리되고, 어느 도면에 나왔는지와 개수가 함께 들어갑니다. 도면이 여러 장이면 도면마다 시트가 따로 만들어집니다. 위에서 도면을 고르면 그 도면만 내보냅니다.</p>
   </section>
 </main>
 
@@ -248,6 +248,15 @@ function countUnique(rows) {
     .sort((a, b) => X.naturalKey(a[0]).localeCompare(X.naturalKey(b[0])));
 }
 
+// 엑셀 시트 이름 규칙: 31자 이내, []:*?/\ 금지, 대소문자 무시하고 중복 불가
+function sheetName(name, used) {
+  const base = (String(name || '도면').replace(/[\[\]:*?\/\\]/g, '_').replace(/^'+|'+$/g, '').trim() || '도면').slice(0, 31);
+  let out = base;
+  for (let k = 2; used.has(out.toLowerCase()); k++) out = base.slice(0, 31 - `(${k})`.length) + `(${k})`;
+  used.add(out.toLowerCase());
+  return out;
+}
+
 $('export').onclick = () => {
   const pick = (kind) => visible(kind).map(([r]) => r);
   const lineData = countUnique(pick('lines')).map(([t, sh, n]) => {
@@ -263,6 +272,26 @@ $('export').onclick = () => {
   ws2['!cols'] = [{ wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 30 }, { wch: 6 }];
   XLSX.utils.book_append_sheet(wb, ws1, 'Line Numbers');
   XLSX.utils.book_append_sheet(wb, ws2, 'Tags');
+
+  // 여러 장이면 도면마다 시트 하나: 왼쪽에 라인 넘버, 한 칸 띄우고 오른쪽에 태그
+  if (!state.filter && state.sheets.length > 1) {
+    const used = new Set(['line numbers', 'tags', 'history']);
+    for (const name of state.sheets) {
+      const lines = countUnique(state.lines.filter((r) => r.sheet === name)).map(([t, , n]) => {
+        const f = X.lineFields(t);
+        return [t, f.size, f.service, f.number, f.spec, f.extra, n];
+      });
+      const tags = countUnique(state.tags.filter((r) => r.sheet === name)).map(([t, , n]) => [t, ...splitTag(t), n]);
+      if (!lines.length && !tags.length) continue;
+      const rows = [['Line No.', 'Size', 'Service', 'No.', 'Spec', '기타', '개수', '', 'Tag No.', '기능 문자', '번호', '개수']];
+      for (let i = 0; i < Math.max(lines.length, tags.length); i++) {
+        rows.push([...(lines[i] || Array(7).fill('')), '', ...(tags[i] || Array(4).fill(''))]);
+      }
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      ws['!cols'] = [{ wch: 26 }, { wch: 8 }, { wch: 9 }, { wch: 8 }, { wch: 8 }, { wch: 9 }, { wch: 6 }, { wch: 3 }, { wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 6 }];
+      XLSX.utils.book_append_sheet(wb, ws, sheetName(name, used));
+    }
+  }
   const suffix = state.filter ? `_${state.filter.replace(/[\\/:*?"<>|]/g, '_')}` : '';
   XLSX.writeFile(wb, `${state.fileName}${suffix}_추출결과.xlsx`);
 };
